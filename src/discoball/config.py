@@ -28,6 +28,7 @@ class Config:
     conflict_policy: str = "suffix"  # suffix, skip, overwrite
     ui_enabled: bool = False
     ui_port: int = 8000
+    ui_auth_token: str | None = None
     providers: list[str] | None = None
     omdb_api_key: str | None = None
     imdb_sqlite_path: str = "/config/imdb.sqlite"
@@ -56,6 +57,7 @@ class Config:
             conflict_policy=os.getenv("CONFLICT_POLICY", "suffix").lower(),
             ui_enabled=env_bool("UI_ENABLED", False),
             ui_port=env_int("UI_PORT", 8000),
+            ui_auth_token=os.getenv("UI_AUTH_TOKEN") or None,
             providers=[p.lower() for p in split_csv(os.getenv("PROVIDERS"), ["omdb", "imdb"] )],
             omdb_api_key=os.getenv("OMDB_API_KEY"),
             imdb_sqlite_path=os.getenv("IMDB_SQLITE_PATH", "/config/imdb.sqlite"),
@@ -68,5 +70,15 @@ class Config:
             cfg.conflict_policy = "suffix"
         if cfg.naming_style not in {"discoball", "plex"}:
             cfg.naming_style = "discoball"
+        if cfg.stable_time < 0:
+            raise ValueError("STABLE_TIME_SECONDS must be non-negative")
+        if cfg.check_interval < 1:
+            raise ValueError("CHECK_INTERVAL_SECONDS must be at least 1")
+        if not 1 <= cfg.ui_port <= 65535:
+            raise ValueError("UI_PORT must be between 1 and 65535")
+        if not 0 <= cfg.min_confidence <= 1:
+            raise ValueError("MIN_CONFIDENCE must be between 0 and 1")
+        if cfg.min_video_size_mb < 0:
+            raise ValueError("MIN_VIDEO_SIZE_MB must be non-negative")
         Path(cfg.config_dir).mkdir(parents=True, exist_ok=True)
         return cfg

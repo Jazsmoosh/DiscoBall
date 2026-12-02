@@ -106,10 +106,11 @@ def _transfer_file(src: Path, dest: Path, action: str) -> None:
     if action == "copy":
         shutil.copy2(src, dest)
     elif action == "hardlink":
-        try:
-            os.link(src, dest)
-            src.unlink()
-        except OSError:
-            shutil.move(str(src), str(dest))
+        # A hardlink is another directory entry for the same inode. It must
+        # not delete the ingest file, and a failed link must not silently
+        # degrade into a destructive move (e.g. across filesystems).
+        if src.is_symlink():
+            raise ValueError(f"Refusing to hardlink a symbolic link: {src}")
+        os.link(src, dest)
     else:
         shutil.move(str(src), str(dest))

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import hmac
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -589,8 +592,35 @@ _HTML = r"""<!doctype html>
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Optional authentication is scoped to each server subclass; a missing
+    # token preserves compatibility with existing private LAN deployments.
+    auth_token: str | None = None
+
     def log_message(self, fmt: str, *args) -> None:
         return
+
+    def _authorized(self) -> bool:
+        if not self.auth_token:
+            return True
+        header = self.headers.get("Authorization", "")
+        if not header.startswith("Basic "):
+            return False
+        try:
+            decoded = base64.b64decode(header[6:], validate=True).decode("utf-8")
+            username, password = decoded.split(":", 1)
+        except (ValueError, UnicodeDecodeError, binascii.Error):
+            return False
+        return (
+            hmac.compare_digest(username, "discoball")
+            and hmac.compare_digest(password, self.auth_token)
+        )
+
+    def _challenge(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="DiscoBall", charset="UTF-8"')
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _send_json(self, data: dict, status: int = 200) -> None:
         body = json.dumps(data).encode("utf-8")
@@ -613,11 +643,16 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path.startswith("/api/status"):
-            self._send_json(snapshot())
-            return
-        if self.path.startswith("/api/health") or self.path.startswith("/healthz"):
+        # Liveness checks do not contain private processing status and remain
+        # accessible to local Docker health checks.
+        if self.path in {"/api/health", "/healthz"}:
             self._send_json({"ok": True, "service": "discoball"})
+            return
+        if not self._authorized():
+            self._challenge()
+            return
+        if self.path == "/api/status":
+            self._send_json(snapshot())
             return
         if self.path in {"/", ""} or self.path.startswith("/?"):
             self._send_html(_HTML)
@@ -632,7 +667,10 @@ def start_ui(cfg: Config) -> None:
         return
 
     def run() -> None:
-        server = ThreadingHTTPServer(("0.0.0.0", cfg.ui_port), Handler)
+        class ConfiguredHandler(Handler):
+            auth_token = cfg.ui_auth_token
+
+        server = ThreadingHTTPServer(("0.0.0.0", cfg.ui_port), ConfiguredHandler)
         server.serve_forever()
 
     thread = threading.Thread(target=run, daemon=True, name="discoball-ui")
