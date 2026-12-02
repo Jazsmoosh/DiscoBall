@@ -30,10 +30,12 @@ class OMDbProvider:
             candidates = self._search_candidates(guess, media_type, limit)
             return [self._details(item, guess, media_type) for item in candidates]
         except requests.RequestException as exc:
-            log.warning("OMDb request failed: %s", exc)
+            # requests exception messages can contain the full request URL,
+            # including the OMDb API key in its query string.
+            log.warning("OMDb request failed (%s)", type(exc).__name__)
             return []
         except Exception as exc:  # bad provider payloads should not kill the watcher
-            log.warning("OMDb provider failed: %s", exc)
+            log.warning("OMDb provider failed (%s)", type(exc).__name__)
             return []
 
     def _request(self, params: dict[str, Any]) -> dict[str, Any]:
